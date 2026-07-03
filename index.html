@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D 射擊遊戲</title>
+<style>
+  /* ===== CSS：版面與面板樣式 ===== */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    background: #0d1117;
+    color: #e6edf3;
+    font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+    gap: 12px;
+  }
+
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: 1px; }
+
+  /* 分數 / 難度 資訊面板 */
+  #hud {
+    display: flex;
+    gap: 24px;
+    font-size: 16px;
+    background: #161b22;
+    padding: 8px 20px;
+    border-radius: 8px;
+    border: 1px solid #30363d;
+  }
+  #hud span { color: #58a6ff; font-weight: 700; }
+
+  /* Canvas 遊戲畫布 */
+  #game {
+    background: #010409;
+    border: 2px solid #30363d;
+    border-radius: 8px;
+    display: block;
+  }
+
+  #hint { font-size: 13px; color: #8b949e; }
+
+  /* 重新開始按鈕 */
+  #restartBtn {
+    display: none;             /* 預設隱藏，Game Over 才顯示 */
+    padding: 10px 28px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #fff;
+    background: #238636;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background .2s;
+  }
+  #restartBtn:hover { background: #2ea043; }
+</style>
+</head>
+<body>
+  <!-- ===== HTML：結構 ===== -->
+  <h1>🚀 2D 射擊遊戲</h1>
+
+  <div id="hud">
+    <div>分數：<span id="score">0</span></div>
+    <div>等級：<span id="level">1</span></div>
+  </div>
+
+  <canvas id="game" width="480" height="640"></canvas>
+
+  <p id="hint">WASD 移動　·　空白鍵發射子彈</p>
+
+  <button id="restartBtn">重新開始</button>
+
+<script>
+/* ===================================================================
+   JS：遊戲核心邏輯
+   =================================================================== */
+
+// --- 取得畫布與繪圖環境 ---
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+
+// --- DOM 元素（HUD / 按鈕）---
+const scoreEl = document.getElementById('score');
+const levelEl = document.getElementById('level');
+const restartBtn = document.getElementById('restartBtn');
+
+// --- 遊戲設定常數 ---
+const PLAYER_SIZE = 30;
+const PLAYER_SPEED = 5;
+const BULLET_SPEED = 8;
+const BULLET_COOLDOWN = 250;   // 連續發射間隔 (毫秒)
+const ENEMY_SIZE = 28;
+
+// --- 遊戲狀態變數（會在 resetGame 重置）---
+let player, bullets, enemies;
+let score, level;
+let lastSpawn, spawnInterval;   // 敵人生成計時
+let lastShot;                   // 子彈冷卻計時
+let gameOver;
+let keys = {};                  // 目前按下的鍵
+
+// --- 鍵盤監聽 ---
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  // 避免空白鍵捲動頁面
+  if (e.key === ' ') e.preventDefault();
+});
+window.addEventListener('keyup', e => {
+  keys[e.key.toLowerCase()] = false;
+});
+
+// --- 重新開始按鈕 ---
+restartBtn.addEventListener('click', () => {
+  resetGame();
+});
+
+// ===================================================================
+//  初始化 / 重置遊戲
+// ===================================================================
+function resetGame() {
+  player = {
+    x: W / 2 - PLAYER_SIZE / 2,
+    y: H - PLAYER_SIZE - 20,
+    w: PLAYER_SIZE,
+    h: PLAYER_SIZE
+  };
+  bullets = [];
+  enemies = [];
+  score = 0;
+  level = 1;
+  spawnInterval = 1200;         // 初始生成間隔 (毫秒)，數值越小越難
+  lastSpawn = 0;
+  lastShot = 0;
+  gameOver = false;
+
+  restartBtn.style.display = 'none';
+  updateHUD();
+}
+
+// ===================================================================
+//  更新資訊面板
+// ===================================================================
+function updateHUD() {
+  scoreEl.textContent = score;
+  levelEl.textContent = level;
+}
+
+// ===================================================================
+//  產生敵人（從畫面上方隨機 X 位置）
+// ===================================================================
+function spawnEnemy() {
+  const x = Math.random() * (W - ENEMY_SIZE);
+  enemies.push({
+    x: x,
+    y: -ENEMY_SIZE,
+    w: ENEMY_SIZE,
+    h: ENEMY_SIZE,
+    speed: 1.5 + Math.random() * 1.5 + level * 0.3  // 速度隨等級提升
+  });
+}
+
+// ===================================================================
+//  發射子彈（含冷卻時間）
+// ===================================================================
+function shoot(timestamp) {
+  if (timestamp - lastShot < BULLET_COOLDOWN) return;
+  lastShot = timestamp;
+  bullets.push({
+    x: player.x + player.w / 2 - 3,
+    y: player.y,
+    w: 6,
+    h: 14
+  });
+}
+
+// ===================================================================
+//  AABB 矩形碰撞偵測
+// ===================================================================
+function isColliding(a, b) {
+  return a.x < b.x + b.w &&
+         a.x + a.w > b.x &&
+         a.y < b.y + b.h &&
+         a.y + a.h > b.y;
+}
+
+// ===================================================================
+//  更新邏輯（每幀）
+// ===================================================================
+function update(timestamp) {
+  // --- 玩家移動 (WASD)，並限制在畫布內 ---
+  if (keys['a']) player.x -= PLAYER_SPEED;
+  if (keys['d']) player.x += PLAYER_SPEED;
+  if (keys['w']) player.y -= PLAYER_SPEED;
+  if (keys['s']) player.y += PLAYER_SPEED;
+  player.x = Math.max(0, Math.min(W - player.w, player.x));
+  player.y = Math.max(0, Math.min(H - player.h, player.y));
+
+  // --- 發射子彈 (空白鍵) ---
+  if (keys[' ']) shoot(timestamp);
+
+  // --- 子彈移動，超出畫面則移除 ---
+  bullets.forEach(b => b.y -= BULLET_SPEED);
+  bullets = bullets.filter(b => b.y + b.h > 0);
+
+  // --- 依難度曲線生成敵人 ---
+  if (timestamp - lastSpawn > spawnInterval) {
+    spawnEnemy();
+    lastSpawn = timestamp;
+  }
+
+  // --- 敵人移動 ---
+  enemies.forEach(e => e.y += e.speed);
+
+  // --- 碰撞判定 ---
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+
+    // 1) 敵人碰到玩家 → 遊戲結束
+    if (isColliding(e, player)) {
+      gameOver = true;
+      return;
+    }
+
+    // 2) 子彈擊中敵人 → 雙方消滅，加分
+    for (let j = bullets.length - 1; j >= 0; j--) {
+      if (isColliding(bullets[j], e)) {
+        enemies.splice(i, 1);
+        bullets.splice(j, 1);
+        score += 10;
+
+        // 每 100 分升一級：加快生成、提升難度
+        const newLevel = Math.floor(score / 100) + 1;
+        if (newLevel > level) {
+          level = newLevel;
+          spawnInterval = Math.max(300, spawnInterval - 120); // 生成間隔縮短（下限 300ms）
+        }
+        updateHUD();
+        break;
+      }
+    }
+
+    // 3) 敵人離開畫面下方 → 移除（不扣分）
+    if (e.y > H) enemies.splice(i, 1);
+  }
+}
+
+// ===================================================================
+//  繪製畫面（每幀）
+// ===================================================================
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // 玩家（青色方塊）
+  ctx.fillStyle = '#39d353';
+  ctx.fillRect(player.x, player.y, player.w, player.h);
+
+  // 子彈（黃色）
+  ctx.fillStyle = '#f2cc60';
+  bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+  // 敵人（紅色）
+  ctx.fillStyle = '#f85149';
+  enemies.forEach(e => ctx.fillRect(e.x, e.y, e.w, e.h));
+}
+
+// ===================================================================
+//  Game Over 畫面
+// ===================================================================
+function drawGameOver() {
+  ctx.fillStyle = 'rgba(1, 4, 9, 0.75)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = '#f85149';
+  ctx.font = 'bold 48px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('GAME OVER', W / 2, H / 2 - 20);
+
+  ctx.fillStyle = '#e6edf3';
+  ctx.font = '20px sans-serif';
+  ctx.fillText('最終分數：' + score, W / 2, H / 2 + 25);
+
+  restartBtn.style.display = 'inline-block';
+}
+
+// ===================================================================
+//  主遊戲循環 (Game Loop) — requestAnimationFrame
+// ===================================================================
+function gameLoop(timestamp) {
+  if (!gameOver) {
+    update(timestamp);
+    draw();
+    if (gameOver) drawGameOver();   // 本幀剛結束
+  }
+  requestAnimationFrame(gameLoop);
+}
+
+// --- 啟動 ---
+resetGame();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
